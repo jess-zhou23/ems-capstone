@@ -69,12 +69,7 @@ read_predictions <- function(path) {
       .default = col_guess()
     )
   ) %>%
-    mutate(
-      fdid = format_fdid(fdid),
-      # Forecast weeks are 7-day blocks starting Jan 1, so week k covers
-      # the same calendar dates in every (non-leap) forecast year
-      week = as.integer(forecast_start - min(forecast_start)) %/% 7 + 1
-    )
+    mutate(fdid = format_fdid(fdid))
 }
 
 forecast_years <- c(2025, 2027)
@@ -88,15 +83,41 @@ predictions_by_fd <- lapply(
   }
 )
 
-# Shared forecast week choices, labeled by month/day only (no year)
-week_starts <- seq(as.Date("2025-01-01"), as.Date("2025-12-31"), by = 7)
-week_ends <- pmin(week_starts + 6, as.Date("2025-12-31"))
+# Parse a user-typed start date into a Date in `year`. Forgiving about
+# format: "2/12", "02/12", "2-12", "2.12", "2 12" and "0212" all mean Feb 12.
+# Returns NA for anything that isn't a real calendar day in that year.
+parse_month_day <- function(text, year) {
+  if (is.null(text) || length(text) != 1 || is.na(text)) return(as.Date(NA))
+  text <- trimws(text)
 
-forecast_week_labels <- ifelse(
-  week_starts == week_ends,
-  format(week_starts, "%m/%d"),
-  paste(format(week_starts, "%m/%d"), "to", format(week_ends, "%m/%d"))
-)
+  parts <- regmatches(
+    text,
+    regexec("^([0-9]{1,2})[/. -]+([0-9]{1,2})$", text)
+  )[[1]]
+
+  # Four digits with no separator, e.g. "0212"
+  if (length(parts) != 3) {
+    parts <- regmatches(text, regexec("^([0-9]{2})([0-9]{2})$", text))[[1]]
+  }
+
+  if (length(parts) != 3) return(as.Date(NA))
+
+  as.Date(
+    sprintf("%d-%02d-%02d", year, as.integer(parts[2]), as.integer(parts[3])),
+    optional = TRUE
+  )
+}
+
+# Forecasts cover one calendar year, so a window starting late in December
+# is cut off at 12/31.
+forecast_window <- function(text, year) {
+  start <- parse_month_day(text, year)
+  if (is.na(start)) return(NULL)
+  list(
+    start = start,
+    end = min(start + 6, as.Date(sprintf("%d-12-31", year)))
+  )
+}
 
 # ============================================================
 # 2. FIRE DEPARTMENT LOOKUP
@@ -976,14 +997,14 @@ ui <- page_fluid(
       
       h4("Forecast Period"),
       
-      selectInput(
+      textInput(
         inputId = "forecast_start",
-        label = "Forecast Week",
-        choices = setNames(
-          as.character(seq_along(week_starts)),
-          forecast_week_labels
-        ),
-        selected = "1"
+        label = "Forecast Start Date (MM/DD)",
+        value = "01/01",
+        placeholder = "MM/DD",
+        # Apply the date on Enter or when the box loses focus, not on
+        # every keystroke, so half-typed dates don't flash errors
+        updateOn = "blur"
       ),
       
       textOutput("forecast_period"),
@@ -1089,9 +1110,9 @@ ui <- page_fluid(
                 class = "how-to-item",
                 tags$strong("Choosing a Forecast Period"),
                 p(
-                  "Select a forecast week to view the predicted daily call
-                   volume for the chosen department over a seven-day
-                   period."
+                  "Type a start date such as 2/3 and press Enter to view the
+                   predicted daily call volume for the chosen department
+                   over the seven days beginning on that date."
                 )
               ),
               
@@ -1634,10 +1655,28 @@ server <- function(input, output, session) {
   output$forecast_period <- renderText({
     req(input$forecast_start)
 
+    # Non-leap forecast years share calendar dates, so 2025 stands in for both
+    w <- forecast_window(input$forecast_start, 2025)
+
+    if (is.null(w)) {
+      return("Enter a valid date as MM/DD (e.g. 02/03).")
+    }
+
     paste(
-      "Applies to the 2025 and 2027 forecasts:",
-      forecast_week_labels[as.integer(input$forecast_start)]
+      "Showing", format(w$start, "%m/%d"), "to", format(w$end, "%m/%d"),
+      "for the 2025 and 2027 forecasts."
     )
+  })
+
+  # Rewrite a valid entry in standard MM/DD form (e.g. "2/12" -> "02/12")
+  observeEvent(input$forecast_start, {
+    start <- parse_month_day(input$forecast_start, 2025)
+    req(!is.na(start))
+
+    tidy <- format(start, "%m/%d")
+    if (!identical(tidy, input$forecast_start)) {
+      updateTextInput(session, "forecast_start", value = tidy)
+    }
   })
 
   # ----------------------------------------------------------
@@ -2065,10 +2104,15 @@ server <- function(input, output, session) {
       )
     )
     
+    w <- forecast_window(input$forecast_start, year)
+
+    validate(
+      need(!is.null(w), "Enter a valid start date as MM/DD (e.g. 02/03).")
+    )
+
+    # Seven days starting on the selected date
     df <- df %>%
-      filter(
-        week == as.integer(input$forecast_start)
-      ) %>%
+      filter(date >= w$start, date <= w$end) %>%
       arrange(date)
 
     validate(
