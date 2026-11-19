@@ -1040,8 +1040,7 @@ ui <- page_fluid(
           # HOW TO USE THIS DASHBOARD (collapsible)
           tags$details(
             class = "how-to",
-            open = NA,
-            
+
             tags$summary(
               icon("circle-info", class = "how-to-icon"),
               span("How to Use This Dashboard"),
