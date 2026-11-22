@@ -440,6 +440,12 @@ ui <- page_fluid(
         letter-spacing: -0.02em;
       }
 
+      .metric-detail {
+        color: #5B6878;
+        font-size: 13px;
+        margin-top: 4px;
+      }
+
       /* Selected department name in the first summary box.
          Long names wrap to at most two lines, then end in an ellipsis */
       #department_name {
@@ -810,14 +816,16 @@ ui <- page_fluid(
         margin-bottom: 0;
       }
 
+      /* Span the full text column of the section */
       .model-table {
-        max-width: 560px;
+        width: 100%;
+        max-width: none;
       }
 
       .model-table td:first-child {
         font-weight: 600;
         color: #1B2A41;
-        width: 42%;
+        width: 30%;
       }
 
       /* ---------- Team ---------- */
@@ -1175,6 +1183,12 @@ ui <- page_fluid(
             div(
               class = "metric-number",
               textOutput("valid_days")
+            ),
+
+            # Raw counts and the year range the percentage covers
+            div(
+              class = "metric-detail",
+              textOutput("valid_days_detail")
             )
           )
         )
@@ -1806,10 +1820,50 @@ server <- function(input, output, session) {
     
   })
   
+  # Share of calendar days with valid reporting, over the years picked on
+  # the Historical Trends slider
+  valid_days_summary <- reactive({
+    req(input$history_year_range)
+
+    yrs <- input$history_year_range
+
+    total_days <- as.integer(
+      as.Date(sprintf("%d-12-31", yrs[2])) -
+        as.Date(sprintf("%d-01-01", yrs[1]))
+    ) + 1
+
+    valid <- selected_data() %>%
+      filter(
+        year(date) >= yrs[1],
+        year(date) <= yrs[2],
+        !is.na(calls_display)
+      ) %>%
+      nrow()
+
+    list(
+      valid = valid,
+      total = total_days,
+      years = if (yrs[1] == yrs[2]) yrs[1] else paste0(yrs[1], "–", yrs[2])
+    )
+  })
+
   output$valid_days <- renderText({
-    
-    sum(!is.na(selected_data()$calls_display))
-    
+
+    s <- valid_days_summary()
+
+    sprintf("%.1f%%", 100 * s$valid / s$total)
+
+  })
+
+  output$valid_days_detail <- renderText({
+
+    s <- valid_days_summary()
+
+    paste0(
+      format(s$valid, big.mark = ","), " of ",
+      format(s$total, big.mark = ","), " days (", s$years, ")"
+    )
+
   })
   
   # ----------------------------------------------------------
