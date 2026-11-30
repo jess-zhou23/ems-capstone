@@ -791,6 +791,32 @@ ui <- page_fluid(
         margin-bottom: 0;
       }
 
+      /* Spacing between paragraphs/lists within one section */
+      .info-section p + p,
+      .info-section ul + p {
+        margin-top: 12px;
+      }
+
+      .info-list {
+        color: #33475F;
+        line-height: 1.7;
+        margin: 8px 0 0 0;
+        padding-left: 22px;
+      }
+
+      .info-list li + li {
+        margin-top: 6px;
+      }
+
+      .info-list strong {
+        color: #1B2A41;
+      }
+
+      .info-section p.info-reference {
+        font-size: 13px;
+        color: #5B6675;
+      }
+
       .limitations-box {
         display: flex;
         gap: 14px;
@@ -1483,12 +1509,57 @@ ui <- page_fluid(
                  to predict daily call volume across Virginia fire
                  departments. This modeling approach accounts for
                  variation in incident counts and is appropriate for
-                 count data that may exhibit overdispersion. The model is
-                 trained using historical incident data from 2020 to 2023
-                 and evaluated against incidents reported in 2024.
-                 Forecasts are presented in seven-day intervals, with
-                 upper and lower prediction bounds to communicate
-                 uncertainty in the estimated call volume."
+                 count data that may exhibit overdispersion, where counts
+                 vary more than a standard Poisson model assumes. The
+                 negative binomial model adds a dispersion parameter that
+                 lets the variance grow faster than the average, which
+                 gives more realistic forecasts and more honest
+                 uncertainty ranges."
+              ),
+              p(
+                "The model estimates each department's expected daily
+                 call volume using the following predictors:"
+              ),
+              tags$ul(
+                class = "info-list",
+                tags$li(
+                  tags$strong("Day of the week and month:"),
+                  "Capture recurring weekly and seasonal patterns in
+                   emergency call volume."
+                ),
+                tags$li(
+                  tags$strong("Year trend:"),
+                  "Accounts for gradual increases or decreases in call
+                   volume over time."
+                ),
+                tags$li(
+                  tags$strong("Call volume seven days earlier:"),
+                  "Incorporates recent activity by using the number of
+                   calls recorded on the same day of the previous week.
+                   When this value is unavailable, the department's
+                   historical average is used instead."
+                ),
+                tags$li(
+                  tags$strong("Department-specific random effect:"),
+                  "Accounts for differences in baseline call volume
+                   between fire departments, allowing the model to
+                   capture department-level variation while estimating
+                   shared relationships across departments."
+                )
+              ),
+              p(
+                "The model is trained using historical incident data
+                 from 2020 to 2023, evaluated against incidents reported
+                 in 2024, and tested on held-out 2025 data. Forecasts
+                 are presented in seven-day intervals, with 95%
+                 prediction bounds to communicate uncertainty in the
+                 estimated call volume."
+              ),
+              p(
+                class = "info-reference",
+                "Reference: Hilbe, J. M. (2011).",
+                tags$em("Negative Binomial Regression"),
+                "(2nd ed.). Cambridge University Press."
               )
             ),
             
@@ -2115,14 +2186,33 @@ server <- function(input, output, session) {
       )
     )
     
+    # Hover label with the date as MM/DD/YYYY
+    df <- df %>%
+      mutate(
+        hover_text = paste0(
+          "Date: ", format(date, "%m/%d/%Y"),
+          "<br>Calls: ", calls_display
+        )
+      )
+
     p <- ggplot(
       df,
-      aes(x = date, y = calls_display)
+      # group = 1 keeps the line connected when a text aesthetic is set
+      aes(x = date, y = calls_display, text = hover_text, group = 1)
     ) +
       geom_line(
         color = "#1B2A41",
         linewidth = 0.8,
         na.rm = FALSE
+      ) +
+      # Pin the axis to the selected years; ggplot's default padding
+      # would otherwise extend it into the following year
+      scale_x_date(
+        limits = as.Date(c(
+          sprintf("%d-01-01", input$history_year_range[1]),
+          sprintf("%d-12-31", input$history_year_range[2])
+        )),
+        expand = c(0, 0)
       ) +
       labs(
         title = "Historical Daily Call Volume",
@@ -2135,8 +2225,8 @@ server <- function(input, output, session) {
         panel.grid.minor = element_blank(),
         panel.grid.major = element_line(color = "#EEF1F4")
       )
-    
-    style_plotly(ggplotly(p))
+
+    style_plotly(ggplotly(p, tooltip = "text"))
   })
   
   
